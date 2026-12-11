@@ -59,4 +59,4 @@ Rồi mở `http://localhost:8000`. Bản deploy trên GitHub Pages chạy đư�
 
 ## Gợi ý bằng AI
 
-Bấm **API Key** ở góc trên, dán key từ [console.anthropic.com](https://console.anthropic.com) rồi bấm Lưu. Key chỉ được lưu trong `localStorage` của trình duyệt và gửi thẳng tới `api.anthropic.com`. Không có key, nút **AI** trả về gợi ý mẫu (chế độ Demo). Model dùng được khai báo ở hằng `AI_MODEL` trong `utils.js`.
+Bấm **API Key** ở góc trên, dán key rồi bấm Lưu. Key chỉ được lưu trong `localStorage` của trình duyệt. Không có key, nút **AI** trả về gợi ý mẫu (chế độ Demo). Model dùng được khai báo ở hằng `AI_MODEL` trong `utils.js`.
