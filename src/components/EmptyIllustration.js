@@ -2,7 +2,7 @@
 // Phụ thuộc: IllustGlow, SceneClock (components), VICTORY_QUOTE (utils.js) — phải load trước
 function EmptyIllustration({ dark, variant, compact }) {
   const isVictory = variant === "victory";
-  const pad = compact ? "24px 20px 28px" : "40px 24px 48px";
+  const pad = compact ? "24px 20px 28px" : "40px 0 48px";
 
   return (
     <div style={{ textAlign:"center", padding: pad }}>
@@ -188,10 +188,10 @@ function EmptyIllustration({ dark, variant, compact }) {
       ) : (
         <div>
           <h2 style={{ fontSize: 19, fontWeight: 600, color: "var(--ink)", marginBottom: 4 }}>
-            Tờ lịch hôm nay còn trống
+            Trang hôm nay còn trống
           </h2>
           <p style={{ fontSize: 15, color: "var(--muted)", lineHeight: 1.6 }}>
-            Gõ việc đầu tiên vào ô phía trên, hoặc mô tả một mục tiêu rồi bấm Gợi ý AI để chia nhỏ.
+            Viết việc đầu tiên vào dòng trống phía trên, ví dụ: họp 14h thứ 6.
           </p>
         </div>
       )}

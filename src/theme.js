@@ -1,30 +1,34 @@
 // src/theme.js
-// Bảng màu lấy từ lịch bloc (lịch xé): giấy trắng, mực đen, đỏ cho Chủ nhật.
-// Màu đỏ chỉ dùng cho Chủ nhật, mức ưu tiên và lỗi; phần còn lại là mực và giấy.
+// Bảng màu của cuốn sổ: giấy trắng ngà, mực xanh, bút đỏ và bút dạ vàng.
+// Nền tối là chính cuốn sổ đó dưới đèn bàn ban đêm.
 // Phải load sau utils.js, trước mọi component dùng useTheme().
 
 function useTheme(dark) {
   return dark
     ? {
-        desk:   "#121417",
-        paper:  "#1b1e22",
-        sunken: "#23272c",
-        ink:    "#eceef0",
-        muted:  "#9aa1a9",
-        faint:  "#5e656d",
-        rule:   "#2b3036",
-        red:    "#ff6066",
-        redBg:  "rgba(255, 96, 102, 0.12)",
+        paper:  "#262d42",
+        under:  "#1d2335",
+        sunken: "#2f3750",
+        ink:    "#eef1fb",
+        muted:  "#aab3cd",
+        faint:  "#939ebd",
+        rule:   "#3a4360",
+        margin: "#8a4a5a",
+        red:    "#ff8080",
+        redBg:  "rgba(255, 128, 128, 0.14)",
+        marker: "rgba(255, 205, 70, 0.32)",
       }
     : {
-        desk:   "#e9ebee",
-        paper:  "#ffffff",
-        sunken: "#f3f4f6",
-        ink:    "#16181b",
-        muted:  "#5d636b",
-        faint:  "#a3a9b0",
-        rule:   "#e1e4e8",
-        red:    "#c8102e",
-        redBg:  "rgba(200, 16, 46, 0.07)",
+        paper:  "#fffefa",
+        under:  "#efeee6",
+        sunken: "#f1f5fb",
+        ink:    "#2b3a67",
+        muted:  "#56648c",
+        faint:  "#66718f",
+        rule:   "#cfdcec",
+        margin: "#f0a0a0",
+        red:    "#c9302a",
+        redBg:  "rgba(201, 48, 42, 0.08)",
+        marker: "#ffe45c",
       };
 }
