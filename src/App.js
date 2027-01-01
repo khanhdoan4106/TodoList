@@ -10,36 +10,50 @@ function App() {
     } catch { return []; }
   });
   const [input, setInput]               = useState("");
-  const [filter, setFilter]             = useState("all");
   const [aiState, setAiState]           = useState("hidden");
   const [suggestions, setSuggestions]   = useState([]);
   const [newIds, setNewIds]             = useState(new Set());
-  const [apiKey, setApiKey]             = useState(() => localStorage.getItem("focus_api_key") || "");
+  const [ai, setAi]                     = useState(loadAI); // { provider, key, base, model, models }
   const [showKeyInput, setShowKeyInput] = useState(false);
   const [dark, setDark]                 = useState(() => localStorage.getItem("focus_dark") === "1");
   const [isDemo, setIsDemo]             = useState(false);
   const [aiError, setAiError]           = useState("");
   const [addedSuggestions, setAddedSuggestions] = useState(new Set());
-  const [victoryVisible, setVictoryVisible] = useState(false);
   const [celebrateShow, setCelebrateShow] = useState(false);
   const wasAllCompleteRef = useRef(false);
   const celebrateMountedRef = useRef(false);
   const inputRef = useRef(null);
+  const fileRef = useRef(null);
+  const toggledRef = useRef(false);
+  const [sort, setSort]                 = useState(() => SORTS[localStorage.getItem("focus_view")] ? localStorage.getItem("focus_view") : "due");
+  const [openId, setOpenId]             = useState(null);  // việc đang mở khung sửa
+  const [showLater, setShowLater]       = useState(false);
+  const [showDone, setShowDone]         = useState(false);
+  const [showMonth, setShowMonth]       = useState(false);
+  const [skipDue, setSkipDue]           = useState(false);
+  const [toast, setToast]               = useState(null); // { text, removed? }
+  const [today, setToday]               = useState(() => new Date());
+  const [showGuide, setShowGuide]       = useState(false);
+  const [clock, setClock]               = useState(clockNow); // "HH:MM", để biết việc nào đang tới giờ
+  const [day, setDay]                   = useState(null); // ngày đang xem trên dải 7 ngày
+  const [focus, setFocus]               = useState(() => {
+    try { return JSON.parse(localStorage.getItem("focus_timer")); } catch { return null; }
+  }); // { taskId, kind: "work" | "break", minutes, endAt }
   const t = useTheme(dark);
 
-  const sorted = sortByOrder(tasks);
+  const sorted = sortTasks(tasks, sort);
   const active = sorted.filter(tk => !tk.done);
-  const done   = sorted.filter(tk => tk.done);
-  const allComplete = tasks.length > 0 && active.length === 0 && done.length > 0;
+  const todayISO = toISODate(today);
+  // Việc xong hôm nay vẫn nằm trên trang, gạch đỏ; việc xong từ hôm trước cất vào giấy nhớ "Đã xong"
+  const doneToday = sorted.filter(tk => tk.done && tk.doneAt === todayISO);
+  const doneBefore = sorted.filter(tk => tk.done && tk.doneAt !== todayISO);
+  // Tiến độ và lời chúc chỉ tính việc của hôm nay
+  const pending = active.filter(tk => !isUpcoming(tk, today));
+  const allComplete = pending.length === 0 && doneToday.length > 0;
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
   }, [tasks]);
-
-  useEffect(() => {
-    if (done.length > 0 && active.length === 0) setVictoryVisible(true);
-    if (done.length === 0) setVictoryVisible(false);
-  }, [done.length, active.length]);
 
   useEffect(() => {
     if (!celebrateMountedRef.current) {
@@ -47,7 +61,8 @@ function App() {
       wasAllCompleteRef.current = allComplete;
       return;
     }
-    if (allComplete && !wasAllCompleteRef.current) {
+    // Chỉ ăn mừng khi vừa tick xong, không phải khi xoá nốt việc còn lại
+    if (allComplete && !wasAllCompleteRef.current && toggledRef.current) {
       setCelebrateShow(true);
       const timer = setTimeout(() => setCelebrateShow(false), 3000);
       wasAllCompleteRef.current = true;
@@ -67,9 +82,46 @@ function App() {
     localStorage.setItem("focus_dark", dark ? "1" : "0");
   }, [dark]);
 
+  useEffect(() => { localStorage.setItem("focus_view", sort); }, [sort]);
+  useEffect(() => {
+    if (focus) localStorage.setItem("focus_timer", JSON.stringify(focus));
+    else localStorage.removeItem("focus_timer");
+  }, [focus]);
+
+  // Qua nửa đêm thì "Hôm nay", "Quá hạn" tự tính lại
+  useEffect(() => {
+    const id = setInterval(() => {
+      const now = new Date();
+      setClock(clockNow());
+      setToday((prev) => (toISODate(now) === toISODate(prev) ? prev : now));
+    }, 20 * 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), 7000);
+    return () => clearTimeout(id);
+  }, [toast]);
+
+  // Phím "/" nhảy tới ô thêm việc
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      e.preventDefault();
+      inputRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const parsed = parseInput(input, today);
+  if (parsed.time && !parsed.due) parsed.due = day || todayISO; // chỉ gõ giờ thì là giờ của trang đang mở
+  const willSetDue = parsed.due && !skipDue;
 
   function addTask(text, tag) {
-    const val = (text || input).trim();
+    const fromInput = !text;
+    const val = (fromInput ? (willSetDue ? parsed.name : input) : text).trim();
     if (!val) return;
     const id = Date.now() + Math.random();
     setTasks((prev) => {
@@ -81,13 +133,32 @@ function App() {
         priority: 0,
         priorityUserSet: false,
         notes: "",
+        due: fromInput && willSetDue ? parsed.due : day,
+        repeat: fromInput && willSetDue ? parsed.repeat : null,
+        time: fromInput && willSetDue ? parsed.time : null,
+        end: fromInput && willSetDue ? parsed.end : null,
+        focused: 0,
+        nextId: null,
         done: false,
         tag: tag || null,
       }];
     });
     setNewIds((prev) => new Set([...prev, id]));
     setTimeout(() => setNewIds((prev) => { const n = new Set(prev); n.delete(id); return n; }), 400);
-    if (!text) setInput("");
+    if (fromInput) {
+      setInput(""); setSkipDue(false);
+      // Việc của ngày sau không hiện ở danh sách hôm nay, nên báo nó nằm ở đâu
+      if (willSetDue && isUpcoming(parsed, today) && parsed.due !== day && !showLater) {
+        setToast({ text: `Đã thêm vào Sắp tới, ${dueLabel(parsed.due, today).toLowerCase()}` });
+      }
+    }
+  }
+  function openTask(id) {
+    const last = tasks.find((tk) => tk.id === openId);
+    if (last && !last.done && !day && !showLater && isUpcoming(last, today)) {
+      setToast({ text: `Đã chuyển sang Sắp tới, ${dueLabel(last.due, today).toLowerCase()}` });
+    }
+    setOpenId(id);
   }
   function updateTask(id, patch) {
     const { priority, priorityUserSet, ...safe } = patch;
@@ -102,18 +173,107 @@ function App() {
     } : tk)));
   }
   function toggleTask(id) {
-    setTasks((prev) => prev.map((tk) => (tk.id === id ? { ...tk, done: !tk.done } : tk)));
+    toggledRef.current = true;
+    const nextId = Date.now() + Math.random();
+    setTasks((prev) => {
+      const task = prev.find((tk) => tk.id === id);
+      if (!task) return prev;
+      const list = prev.map((tk) => (tk.id === id ? { ...tk, done: !tk.done, doneAt: tk.done ? null : todayISO, nextId: null } : tk));
+      // Bỏ tick thì rút lại lần sau đã tạo, để không thành hai việc giống nhau
+      if (task.done) return list.filter((tk) => !(task.nextId && tk.id === task.nextId && !tk.done));
+      const due = task.repeat && nextDue(task, today);
+      if (!due) return list;
+      return [...list.map((tk) => (tk.id === id ? { ...tk, nextId } : tk)), { ...task, id: nextId, due, focused: 0, nextId: null }];
+    });
+    if (focus?.taskId === id) stopFocus();
+  }
+
+  /* ---------- Hẹn giờ tập trung ---------- */
+  function startFocus(taskId, minutes = 25, kind = "work") {
+    setFocus({ taskId, kind, minutes, endAt: Date.now() + minutes * 60000 });
+  }
+  function addFocused(minutes) {
+    if (minutes > 0) setTasks((prev) => prev.map((tk) => (tk.id === focus.taskId ? { ...tk, focused: tk.focused + minutes } : tk)));
+  }
+  function stopFocus() {
+    if (focus.kind === "work") addFocused(Math.min(focus.minutes, Math.floor(focus.minutes - (focus.endAt - Date.now()) / 60000)));
+    setFocus(null);
+  }
+  function finishFocus() {
+    if (focus.kind === "work") {
+      addFocused(focus.minutes);
+      startFocus(focus.taskId, focus.minutes >= 50 ? 10 : 5, "break");
+      setToast({ text: `Đã tập trung ${focus.minutes} phút. Nghỉ một chút rồi làm tiếp.` });
+    } else {
+      setFocus(null);
+      setToast({ text: "Hết giờ nghỉ" });
+    }
+  }
+  // Giữ nguyên order của việc còn lại để Hoàn tác đưa việc về đúng chỗ cũ
+  function removeTasks(removed, text) {
+    const ids = new Set(removed.map((tk) => tk.id));
+    toggledRef.current = false;
+    setTasks((prev) => prev.filter((tk) => !ids.has(tk.id)));
+    if (focus && ids.has(focus.taskId)) setFocus(null);
+    if (ids.has(openId)) setOpenId(null);
+    setToast({ text, removed });
   }
   function deleteTask(id) {
-    setTasks((prev) => {
-      const next = prev.filter((tk) => tk.id !== id);
-      return sortByOrder(next).map((tk, i) => ({ ...tk, order: i + 1 }));
-    });
+    const task = tasks.find((tk) => tk.id === id);
+    if (task) removeTasks([task], `Đã xoá “${task.name}”`);
+  }
+  function clearDone() {
+    removeTasks(doneBefore, `Đã xoá ${doneBefore.length} việc đã xong`);
+  }
+  function undoRemove() {
+    toggledRef.current = false;
+    setTasks((prev) => [...prev, ...toast.removed]);
+    setToast(null);
+  }
+
+  function download(name, type, text) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  // Bản sao lưu chỉ gồm danh sách việc, không có API key
+  function exportTasks() {
+    download(`todolist-${toISODate(new Date())}.json`, "application/json", JSON.stringify({ app: "TodoList", tasks }, null, 2));
+  }
+  function exportCalendar() {
+    download("todolist.ics", "text/calendar", buildICS(tasks, new Date()));
+    setToast({ text: "Mở tệp todolist.ics trên điện thoại để thêm vào lịch, lịch sẽ nhắc bạn" });
+  }
+  async function importTasks(e) {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      const list = Array.isArray(data) ? data : data?.tasks;
+      if (!Array.isArray(list)) throw new Error("sai định dạng");
+      const have = new Set(tasks.map((tk) => tk.id));
+      const last = tasks.length ? Math.max(...tasks.map((tk) => tk.order)) : 0;
+      const fresh = sortByOrder(migrateTasks(list)).filter((tk) => !have.has(tk.id) && have.add(tk.id))
+        .map((tk, i) => ({ ...tk, order: last + i + 1 }));
+      toggledRef.current = false;
+      setTasks((prev) => [...prev, ...fresh]);
+      setToast({ text: fresh.length ? `Đã thêm ${fresh.length} việc từ bản sao lưu` : "Mọi việc trong tệp đã có sẵn ở đây" });
+    } catch {
+      setToast({ text: "Không đọc được tệp này. Hãy chọn tệp .json do nút Sao lưu tạo ra." });
+    }
   }
 
   async function askAI() {
     const task = input.trim();
-    if (!task) { inputRef.current?.focus(); return; }
+    if (!task) {
+      setToast({ text: "Viết một mục tiêu vào dòng trống trước, rồi chọn lại gợi ý AI" });
+      inputRef.current?.focus();
+      return;
+    }
 
     setAiState("loading");
     setSuggestions([]);
@@ -121,7 +281,7 @@ function App() {
     setAiError("");
     setIsDemo(false);
 
-    if (!apiKey) {
+    if (!ai) {
       // Demo mode
       await new Promise(r => setTimeout(r, 900));
       setSuggestions(getDemoSuggestions(task));
@@ -131,43 +291,21 @@ function App() {
     }
 
     try {
-      const res = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": "2023-06-01",
-          "anthropic-dangerous-direct-browser-calls": "true"
-        },
-        body: JSON.stringify({
-          model: AI_MODEL,
-          max_tokens: 800,
-          system: "Bạn là trợ lý quản lý công việc. Chia mục tiêu thành 4-6 việc nhỏ cụ thể có thể hành động ngay. Trả lời CHỈ bằng JSON array các string ngắn gọn, không markdown, không giải thích.",
-          messages: [{ role: "user", content: task }]
-        })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(describeApiError(res.status, data?.error?.message));
-      }
-      const textBlock = data.content?.find(b => b.type === "text");
-      const items = parseSuggestions(textBlock?.text || "");
-      if (!items.length) throw new Error("AI không trả về gợi ý hợp lệ. Thử diễn đạt lại mục tiêu.");
+      const items = await suggestTasks(ai, task);
       setSuggestions(items);
       setAiState("done");
     } catch(e) {
       console.error(e);
-      setAiError(e instanceof TypeError
-        ? "Không kết nối được tới API. Kiểm tra mạng và thử lại."
-        : e.message);
+      setAiError(e.message);
       setAiState("error");
     }
   }
 
-  function saveApiKey(key) {
-    localStorage.setItem("focus_api_key", key);
-    setApiKey(key);
-    setShowKeyInput(false);
+  function changeAI(conn, connected) {
+    saveAI(conn);
+    setAi(conn);
+    if (connected) setToast({ text: `Đã kết nối ${conn.provider === "custom" ? "AI của bạn" : AI_PROVIDERS[conn.provider].name}. Viết một mục tiêu rồi bấm Gợi ý AI.` });
+    if (!conn) { setShowKeyInput(false); setToast({ text: "Đã xoá key AI khỏi trình duyệt này" }); }
   }
   function addSuggestion(index) {
     if (addedSuggestions.has(index)) return;
@@ -180,186 +318,185 @@ function App() {
   }
   const allSuggestionsAdded = suggestions.length > 0 && addedSuggestions.size >= suggestions.length;
 
-  const mainItems = filter === "all"
-    ? [...active, ...done]
-    : filter === "done"
-      ? done
-      : active;
-  const FILTERS = [["all", "Tất cả", tasks.length], ["active", "Chưa xong", active.length], ["done", "Đã xong", done.length]];
-  const pad = "0 28px";
+  // Việc đang mở khung sửa mà đổi sang ngày sau thì vẫn đứng yên tới khi đóng khung
+  const isLater = tk => isUpcoming(tk, today) && (showLater || tk.id !== openId);
+  const items = day ? sorted.filter(tk => isDueOn(tk, day)).sort((a, b) => a.done - b.done) : [...active.filter(tk => !isLater(tk)), ...doneToday];
+  const total = items.length;
+  const finished = items.filter(tk => tk.done).length;
+  const later = sortTasks(active.filter(isLater), "due");
+  const focusTask = focus && tasks.find(tk => tk.id === focus.taskId);
+  const pageDate = day ? fromISODate(day) : today;
+  const openDay = (iso) => { setDay(iso === todayISO ? null : iso); setOpenId(null); setShowMonth(false); };
 
-  const headerActions = (
-    <React.Fragment>
-      <button type="button" className="btn" onClick={() => setShowKeyInput(v => !v)}
-        aria-expanded={showKeyInput}
-        title={apiKey ? "Đã có API key, bấm để đổi" : "Chưa có API key, AI đang chạy chế độ mẫu"}
-        style={{ height: 32, padding: "0 10px", fontSize: 13, color: t.muted }}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <circle cx="8" cy="15" r="4" stroke="currentColor" strokeWidth="2"/>
-          <path d="M11 12l8-8M16 7l3 3M14 9l2 2" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
-        </svg>
-        {apiKey ? "AI đã kết nối" : "AI chế độ mẫu"}
-      </button>
-      <DarkToggle dark={dark} onToggle={() => setDark(d => !d)}/>
-    </React.Fragment>
+  const menu = [
+    { title: "Sắp xếp", items: Object.entries(SORTS).map(([key, label]) => ({ label, checked: sort === key, onClick: () => setSort(key) })) },
+    { title: "Dữ liệu", items: [
+      active.some(tk => tk.due) && { label: "Xuất ra lịch", note: ".ics", onClick: exportCalendar },
+      tasks.length > 0 && { label: "Sao lưu", note: ".json", onClick: exportTasks },
+      { label: "Khôi phục từ tệp", onClick: () => fileRef.current.click() },
+    ].filter(Boolean) },
+    { title: "Gợi ý AI", items: [
+      { label: "Kết nối AI", note: ai ? AI_PROVIDERS[ai.provider].name : "chưa có key", onClick: () => setShowKeyInput(true) },
+      !ai && { label: "Thử gợi ý mẫu", onClick: askAI },
+    ].filter(Boolean) },
+  ];
+
+  // Đang xem đúng ngày của việc thì không nhắc lại ngày đó
+  const renderRow = (task) => (
+    <TaskRow key={task.id} task={task} showDue={task.due !== (day || todayISO)} clock={clock}
+      open={openId === task.id} onOpen={openTask}
+      onToggle={toggleTask} onUpdate={updateTask} onSetPriority={setTaskPriority} onDelete={deleteTask} onFocus={startFocus}
+      focusing={focus?.taskId === task.id} animating={newIds.has(task.id)} today={today} t={t}/>
   );
 
   return (
     <React.Fragment>
     {celebrateShow && <Fireworks active={celebrateShow}/>}
     {celebrateShow && <CelebrationBanner/>}
-    <main className="sheet">
-      <CalendarSheet doneCount={done.length} total={tasks.length} actions={headerActions} t={t}/>
-
-      {/* ── API key ── */}
-      {showKeyInput && (
-        <section style={{ margin: "8px 28px 0", padding: "14px 16px", background: t.sunken, borderRadius: 6, animation: "fadeSlide 0.2s ease" }}>
-          <label htmlFor="apiKeyInput" style={{ display: "block", fontSize: 15, fontWeight: 600 }}>Anthropic API key</label>
-          <p style={{ fontSize: 14, color: t.muted, margin: "2px 0 10px", lineHeight: 1.5 }}>
-            Lấy key tại <a href="https://console.anthropic.com" target="_blank" rel="noopener noreferrer" style={{ color: t.ink }}>console.anthropic.com</a>.
-            Key chỉ lưu trong trình duyệt này. Để trống rồi bấm Lưu để quay về gợi ý mẫu.
+    <Desk/>
+    <div className="book">
+      <WeekStrip tasks={tasks} today={today} selected={day || todayISO} onSelect={openDay}/>
+      <div className="paper" aria-hidden="true"><i/><b/></div>
+      <main className="page">
+        <header className="page-head">
+          <h1>{day ? dayTitle(day, today) : "Việc hôm nay"}
+            <svg className="title-stars" viewBox="0 0 54 40" aria-hidden="true">
+              <path d="M17 8l4 9 9 4-9 4-4 9-4-9-9-4 9-4z" fill="#ffd65c"/><path d="M40 2l2.500 5.500L48 10l-5.500 2.500L40 18l-2.500-5.500L32 10l5.500-2.500z" fill="#ff9c92"/><path d="M43 26l1.800 4 4 1.800-4 1.800-1.800 4-1.800-4-4-1.800 4-1.800z" fill="#93dccb"/>
+            </svg>
+          </h1>
+          <p>
+            {day ? `Âm lịch ${lunarLabel(pageDate).replace(/, .*/, "")}` : `${DAYS[today.getDay()]}, ${
+              total === 0 ? "chưa có việc nào" : allComplete ? `xong cả ${total} việc` : `xong ${finished}/${total} việc`}`}
+            {day && <button type="button" className="link-btn" onClick={() => openDay(todayISO)}>Về hôm nay</button>}
           </p>
-          <div style={{ display: "flex", gap: 8 }}>
-            <input type="password" placeholder="sk-ant-..."
-              defaultValue={apiKey}
-              id="apiKeyInput"
-              onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) saveApiKey(e.currentTarget.value.trim()); }}
-              style={{
-                flex: 1, minWidth: 0, height: 36, padding: "0 10px", border: `1px solid ${t.rule}`,
-                borderRadius: 6, outline: "none", fontFamily: "ui-monospace, monospace",
-                fontSize: 14, background: t.paper, color: t.ink
-              }}/>
-            <button type="button" className="btn btn-ink" onClick={() => saveApiKey(document.getElementById("apiKeyInput").value.trim())}>Lưu key</button>
+          <CalendarSheet date={pageDate} open={showMonth} onToggle={() => setShowMonth(!showMonth)}/>
+        </header>
+        <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={total || 1} aria-valuenow={finished} aria-label="Số việc đã xong trên trang này">
+            <span style={{ width: `${total ? (finished / total) * 100 : 0}%` }}/>
           </div>
-        </section>
-      )}
 
-      {/* ── Thêm việc ── */}
-      <div style={{ padding: pad, marginTop: 16 }}>
-        <div className="add-row" style={{
-          borderBottom: `2px solid ${input ? t.ink : t.rule}`, paddingBottom: 8,
-          transition: "border-color 0.15s"
-        }}>
-          <input ref={inputRef} value={input} onChange={e => setInput(e.target.value)}
+        {showMonth && <div className="card"><MonthGrid tasks={tasks} today={today} selected={day} onSelect={(iso) => openDay(iso || todayISO)}/></div>}
+
+        {focusTask && (
+          <FocusPanel key={focus.kind} focus={focus} taskName={focusTask.name}
+            onRestart={(m) => startFocus(focus.taskId, m)} onStop={stopFocus}
+            onDone={() => toggleTask(focus.taskId)} onFinish={finishFocus}/>
+        )}
+
+        {/* ── Danh sách, dòng cuối là chỗ viết thêm ── */}
+        {items.length > 0 && <ul className="today-list" key={day || "today"}>{items.map(renderRow)}</ul>}
+        <div className="add-box ruled">
+          <Icon name="plus" size={22}/>
+          <input ref={inputRef} value={input} onChange={e => { setInput(e.target.value); setSkipDue(false); }}
             onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) addTask(); }}
-            placeholder="Hôm nay cần làm gì?"
+            placeholder={day ? `Viết việc cho ${dayTitle(day, today).toLowerCase()}` : window.innerWidth < 560 ? "Viết thêm việc…" : "Viết thêm việc, ví dụ: họp 14h thứ 6"}
             aria-label="Công việc mới"
-            className="add-input"
-            style={{ color: t.ink }}/>
-          <button type="button" className="btn" onClick={askAI} disabled={aiState === "loading"}
-            title="AI chia mục tiêu thành các việc nhỏ">
-            <svg width="13" height="13" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            title="Bấm / để nhảy tới ô này"/>
+          {input.trim() && <button type="button" className="btn btn-ink" onClick={() => addTask()}>Thêm</button>}
+          {/* Chưa kết nối AI thì gợi ý AI nằm gọn trong Tuỳ chọn */}
+          {ai && <button type="button" className={`btn btn-ai${input.trim() ? " short" : ""}`} onClick={askAI} disabled={aiState === "loading"}
+            title="Viết một mục tiêu, AI chia thành các việc nhỏ">
+            <svg width="15" height="15" viewBox="0 0 12 12" aria-hidden="true">
               <path d="M6 1l1.2 3.3L11 5l-3.3 1.2L6.5 10 5.3 6.2 1 5l4.3-1.2z" fill="currentColor"/>
             </svg>
-            Gợi ý AI
-          </button>
-          <button type="button" className="btn btn-ink" onClick={() => addTask()}>Thêm việc</button>
+            <span className="btn-text">Gợi ý AI</span>
+          </button>}
         </div>
-      </div>
-
-      {/* ── Gợi ý AI ── */}
-      {aiState !== "hidden" && (
-        <section aria-live="polite" style={{ margin: "14px 28px 0", padding: "12px 16px 10px", background: t.sunken, borderRadius: 6, animation: "fadeSlide 0.2s ease" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-            <h2 style={{ fontSize: 15, fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}>
-              {aiState === "loading" && (
-                <span aria-hidden="true" style={{ width: 14, height: 14, border: `2px solid ${t.rule}`, borderTopColor: t.ink, borderRadius: "50%", animation: "spin 0.7s linear infinite" }}/>
-              )}
-              {aiState === "loading" ? "Đang chia nhỏ mục tiêu" : aiState === "error" ? "Chưa tạo được gợi ý" : isDemo ? "Gợi ý mẫu" : "AI gợi ý"}
-            </h2>
-            <button type="button" className="icon-btn" onClick={() => setAiState("hidden")} aria-label="Đóng khung gợi ý" style={{ width: 28, height: 28 }}>
-              <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>
-            </button>
-          </div>
-
-          {isDemo && aiState === "done" && <DemoBanner t={t} onOpenKey={() => setShowKeyInput(true)}/>}
-
-          {aiState === "error" && (
-            <p style={{ fontSize: 14, color: t.red, paddingBottom: 6 }}>{aiError || "Không tạo được gợi ý. Thử lại sau."}</p>
+        <div aria-live="polite">
+          {willSetDue && (
+            <p className="due-hint">
+              Hạn: <strong>{dueLabel(parsed.due, today)}{parsed.time && `, ${timeLabel(parsed)}`}</strong>{parsed.repeat && `, lặp lại ${repeatLabel(parsed.repeat).toLowerCase()}`}
+              <button type="button" className="link-btn" onClick={() => { setSkipDue(true); inputRef.current?.focus(); }}>Không đặt hạn</button>
+            </p>
           )}
-          {aiState === "done" && (
-            <React.Fragment>
-              <ul style={{ listStyle: "none" }}>
-                {suggestions.map((s, i) => (
-                  <SuggestionRow key={i} text={s} added={addedSuggestions.has(i)} onAdd={() => addSuggestion(i)} t={t}/>
-                ))}
-              </ul>
-              <div style={{ display: "flex", justifyContent: "flex-end", paddingTop: 10, borderTop: `1px solid ${t.rule}` }}>
-                <button type="button" className="btn btn-ink" onClick={addAll} disabled={allSuggestionsAdded}>
-                  {allSuggestionsAdded ? "Đã thêm cả " + suggestions.length + " việc" : "Thêm cả " + suggestions.length + " việc"}
-                </button>
-              </div>
-            </React.Fragment>
-          )}
-        </section>
-      )}
+        </div>
 
-      {/* ── Bộ lọc ── */}
-      {tasks.length > 0 && (
-        <nav aria-label="Lọc công việc" style={{ display: "flex", gap: 22, padding: pad, marginTop: 22 }}>
-          {FILTERS.map(([f, label, count]) => (
-            <button key={f} type="button" onClick={() => setFilter(f)} aria-pressed={filter === f}
-              style={{
-                border: 0, background: "none", cursor: "pointer", padding: "4px 0",
-                fontSize: 15, fontWeight: filter === f ? 600 : 500,
-                color: filter === f ? t.ink : t.muted,
-                borderBottom: `2px solid ${filter === f ? t.ink : "transparent"}`,
-              }}>
-              {label} <span style={{ color: t.faint, fontWeight: 500 }}>{count}</span>
-            </button>
-          ))}
-        </nav>
-      )}
+        {showKeyInput && <AiConnect key={ai ? "on" : "off"} conn={ai} onSave={changeAI} onClose={() => setShowKeyInput(false)}/>}
 
-      <div style={{ padding: pad, marginTop: 10 }}>
-        <FilterHint filter={filter} t={t} show={filter === "active" || (filter === "done" && done.length > 0)}/>
-
-        {mainItems.length > 0 && (
-          <ul style={{ listStyle: "none", borderBottom: `1px solid ${t.rule}` }}>
-            {mainItems.map((task) => (
-              <TaskRow
-                key={task.id}
-                task={task}
-                onToggle={toggleTask}
-                onUpdate={updateTask}
-                onSetPriority={setTaskPriority}
-                onDelete={deleteTask}
-                animating={newIds.has(task.id)}
-                t={t}
-              />
-            ))}
-          </ul>
+        {/* ── Gợi ý AI ── */}
+        {aiState !== "hidden" && (
+          <section className="box" aria-live="polite">
+            <div className="box-head">
+              <h2>
+                {aiState === "loading" && <span className="spinner" aria-hidden="true"/>}
+                {aiState === "loading" ? "Đang chia nhỏ mục tiêu" : aiState === "error" ? "Chưa tạo được gợi ý" : isDemo ? "Gợi ý mẫu" : `${ai && ai.provider !== "custom" ? AI_PROVIDERS[ai.provider].name : "AI"} gợi ý`}
+              </h2>
+              <button type="button" className="icon-btn" onClick={() => setAiState("hidden")} aria-label="Đóng khung gợi ý"><Icon name="close"/></button>
+            </div>
+            {isDemo && aiState === "done" && <DemoBanner t={t} onOpenKey={() => setShowKeyInput(true)}/>}
+            {aiState === "error" && <p className="red">{aiError || "Không tạo được gợi ý. Thử lại sau."}</p>}
+            {aiState === "done" && (
+              <React.Fragment>
+                <ul>
+                  {suggestions.map((s, i) => (
+                    <SuggestionRow key={i} text={s} added={addedSuggestions.has(i)} onAdd={() => addSuggestion(i)} t={t}/>
+                  ))}
+                </ul>
+                <div className="box-foot">
+                  <button type="button" className="btn btn-ink" onClick={addAll} disabled={allSuggestionsAdded}>
+                    {allSuggestionsAdded ? "Đã thêm cả " + suggestions.length + " việc" : "Thêm cả " + suggestions.length + " việc"}
+                  </button>
+                </div>
+              </React.Fragment>
+            )}
+          </section>
         )}
-      </div>
 
-      {/* ── Lời chúc sau khi xong hết (vẫn giữ khi thêm việc mới) ── */}
-      {victoryVisible && done.length > 0 && filter !== "done" && (
-        <EmptyIllustration dark={dark} variant="victory" compact={active.length > 0}/>
-      )}
+        {!day && allComplete && <EmptyIllustration dark={dark} variant="victory" compact={false}/>}
+        {!day && tasks.length === 0 && <EmptyIllustration dark={dark} variant="empty" compact={false}/>}
 
-      {filter === "active" && active.length === 0 && done.length > 0 && (
-        <p style={{ textAlign: "center", fontSize: 15, color: t.muted, padding: "8px 28px 24px" }}>
-          Hết việc rồi. Thêm việc mới ở ô phía trên khi bạn sẵn sàng.
-        </p>
-      )}
-
-      {tasks.length === 0 && (
-        <EmptyIllustration dark={dark} variant="empty" compact={false}/>
-      )}
-
-      {filter === "done" && done.length === 0 && tasks.length > 0 && (
-        <div style={{ textAlign: "center", padding: "24px 28px 32px" }}>
-          <p style={{ fontSize: 17, fontWeight: 600, marginBottom: 4 }}>Chưa xong việc nào</p>
-          <p style={{ fontSize: 15, color: t.muted, maxWidth: 340, margin: "0 auto", lineHeight: 1.55 }}>
-            Tick vào ô vuông cạnh một việc khi làm xong, nó sẽ hiện ở đây.
-          </p>
+        {!day && (
+          <React.Fragment>
+            <div className="notes">
+              <StickyNote tone="pink" label="Sắp tới" count={later.length} open={showLater} onToggle={() => setShowLater(!showLater)}
+                note={later.length > 0 && `${dueLabel(later[0].due, today)}: ${later[0].name}`}/>
+              <StickyNote tone="blue" label="Đã xong" count={doneBefore.length} open={showDone} onToggle={() => setShowDone(!showDone)}
+                note="Từ những hôm trước"/>
+            </div>
+            {showLater && later.length > 0 && (
+              <section aria-label="Sắp tới">
+                <div className="group-head ruled"><h2>Sắp tới</h2></div>
+                <ul>{later.map(renderRow)}</ul>
+              </section>
+            )}
+            {showDone && doneBefore.length > 0 && (
+              <section aria-label="Đã xong">
+                <div className="group-head ruled"><h2>Đã xong</h2><button type="button" className="link-btn" onClick={clearDone}>Xoá các việc này</button></div>
+                <FilterHint filter="done" t={t} show/>
+                <ul>{doneBefore.map(renderRow)}</ul>
+              </section>
+            )}
+          </React.Fragment>
+        )}
+        <div className="blank">{(day || (tasks.length > 0 && !allComplete)) && <PageArt/>}</div>
+        <footer className="page-foot">
+          <DarkToggle dark={dark} onToggle={() => setDark(d => !d)}/>
+          <button type="button" className="foot-btn" onClick={() => setShowGuide(true)}><Icon name="help" size={18}/>Hướng dẫn</button>
+          <Menu sections={menu}/>
+          <input ref={fileRef} type="file" accept=".json,application/json" onChange={importTasks} hidden/>
+        </footer>
+      </main>
+    </div>
+    {showGuide && <Guide onClose={() => setShowGuide(false)} onAI={() => setShowKeyInput(true)}
+      onTry={(text) => { setInput(text); setSkipDue(false); setTimeout(() => inputRef.current?.focus()); }}/>}
+    <div className="toast-region" role="status">
+      {toast && (
+        <div className="toast">
+          <span>{toast.text}</span>
+          {toast.removed && <button type="button" onClick={undoRemove}>Hoàn tác</button>}
         </div>
       )}
-
-      <div style={{ height: 36 }}/>
-    </main>
+    </div>
     </React.Fragment>
   );
+}
+
+if ("serviceWorker" in navigator) {
+  // Lần mở đầu tiên sw.js chưa kịp chặn các tệp vừa tải, nên gửi danh sách để nó lưu bù
+  navigator.serviceWorker.register("sw.js")
+    .then(() => navigator.serviceWorker.ready)
+    .then((reg) => reg.active.postMessage([location.pathname, ...performance.getEntriesByType("resource").map((r) => r.name)]))
+    .catch(() => {});
 }
 
 const rootEl = document.getElementById("root");

@@ -1,0 +1,11 @@
+{
+  "name": "TodoList: việc hôm nay",
+  "short_name": "TodoList",
+  "description": "Việc cần làm trong cuốn sổ tay, có lịch bloc và âm lịch",
+  "lang": "vi",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#a5cbb4",
+  "theme_color": "#a5cbb4",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
