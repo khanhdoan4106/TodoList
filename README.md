@@ -2,6 +2,12 @@
 
 TodoList là sổ việc hằng ngày chạy trong trình duyệt. Giao diện là một trang vở: mở ra thấy ngay việc của hôm nay, nhãn màu ở mép trái để lật sang ngày khác.
 
+## [▶ Mở bản demo](https://khanhdoan4106.github.io/TodoList/)
+
+[![Trang việc hôm nay của TodoList](docs/screenshot.png)](https://khanhdoan4106.github.io/TodoList/)
+
+Mở link là dùng được ngay, không cần cài đặt hay tài khoản. Việc bạn viết chỉ lưu trên trình duyệt của bạn.
+
 ## Tính năng
 
 **Viết việc**
@@ -48,6 +54,7 @@ TodoList/
 ├── build.js, package.json  # Gộp src/ thành app.js
 ├── manifest.webmanifest, sw.js, icon.svg   # Cài như ứng dụng, chạy khi mất mạng
 ├── README.md
+├── docs/screenshot.png   # Ảnh trong README
 ├── tests/                # Test hàm thuần, và kiểm tra app.js khớp với src/
 └── src/
     ├── App.js            # Component gốc — nạp sau cùng
@@ -84,7 +91,7 @@ Nhớ đưa cả `app.js` vào commit: GitHub Pages chạy thẳng file này. Qu
 
 ## Chạy ứng dụng
 
-Chỉ xem thì không cần cài gì. Nên dùng một local server, vì cài như ứng dụng và chạy khi mất mạng không hoạt động khi mở thẳng file:
+Muốn dùng ngay thì mở [bản demo](https://khanhdoan4106.github.io/TodoList/). Chạy trên máy thì không cần cài gì, nhưng nên dùng một local server, vì cài như ứng dụng và chạy khi mất mạng không hoạt động khi mở thẳng file:
 
 ```bash
 # Python
@@ -93,7 +100,7 @@ python -m http.server 8000
 npx serve .
 ```
 
-Rồi mở `http://localhost:8000`. Bản deploy trên GitHub Pages chạy được ngay.
+Rồi mở `http://localhost:8000`.
 
 ## Chạy test
 
